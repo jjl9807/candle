@@ -1,4 +1,4 @@
-use candle_cann::{Error, Runtime, SharedBuffer, SharedDevice};
+use candle_cann::{Error, Runtime, SharedBuffer, SharedDevice, TensorLayout};
 use std::sync::OnceLock;
 
 // A model cache can keep its tensors alive until process exit. This test runs in its own executable so that CANN teardown is part of the test result.
@@ -23,6 +23,17 @@ fn shared_device_at_exit() -> Result<(), Box<dyn std::error::Error>> {
     ));
     buffer.zero_range(1..3)?;
     assert_eq!(buffer.to_vec()?, [1., 0., 0., 4.]);
-    RESIDENT.set(buffer).unwrap();
+    let pair = |offset| TensorLayout::new(&[2], &[1], offset);
+    assert!(matches!(
+        buffer.add(&buffer, pair(0)?, pair(3)?),
+        Err(Error::InvalidLayout(_))
+    ));
+    assert!(matches!(
+        buffer.add(&buffer, pair(0)?, TensorLayout::new(&[1, 2], &[2, 1], 0)?),
+        Err(Error::InvalidLayout(_))
+    ));
+    let sum = buffer.add(&buffer, pair(0)?, pair(2)?)?;
+    assert_eq!(sum.to_vec()?, [1., 4.]);
+    RESIDENT.set(sum).unwrap();
     Ok(())
 }

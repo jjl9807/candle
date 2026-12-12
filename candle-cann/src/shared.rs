@@ -1,6 +1,6 @@
 //! Thread-safe clients of the single-threaded CANN runtime.
 
-use crate::{Buffer, Device, Error, Result, Runtime};
+use crate::{Buffer, Device, Error, Result, Runtime, TensorLayout};
 use std::collections::HashMap;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -248,6 +248,24 @@ pub struct SharedBuffer {
 }
 
 impl SharedBuffer {
+    /// Add two equal-shaped views, including views with zero strides, into new contiguous storage.
+    pub fn add(
+        &self,
+        rhs: &Self,
+        lhs_layout: TensorLayout,
+        rhs_layout: TensorLayout,
+    ) -> Result<Self> {
+        if self.device.ordinal() != rhs.device.ordinal() {
+            return Err(Error::DeviceMismatch);
+        }
+        let (lhs, rhs) = (self.id, rhs.id);
+        self.device.allocate(move |session| {
+            session
+                .get(lhs)?
+                .add_views(session.get(rhs)?, &lhs_layout, &rhs_layout)
+        })
+    }
+
     pub fn zero_range(&mut self, range: std::ops::Range<usize>) -> Result<()> {
         let id = self.id;
         self.device.run(move |session| {

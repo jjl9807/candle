@@ -66,6 +66,10 @@ name = "bench_main"
 harness = false
 
 [[example]]
+name = "ascend_basics"
+required-features = ["ascend"]
+
+[[example]]
 name = "metal_basics"
 required-features = ["metal"]
 

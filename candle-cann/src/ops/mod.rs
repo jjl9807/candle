@@ -1,6 +1,6 @@
 use crate::error::{check, non_null};
 use crate::memory::Allocation;
-use crate::{ffi, Buffer, Device, Error, Result};
+use crate::{ffi, Buffer, Device, Error, Result, TensorLayout};
 use std::ptr;
 
 struct Descriptor<'a> {
@@ -32,18 +32,27 @@ impl Drop for Descriptor<'_> {
 }
 
 impl<'a> Buffer<'a> {
-    fn tensor(&self, dims: &[i64; 1]) -> Result<Descriptor<'_>> {
-        const STRIDE: [i64; 1] = [1];
-        // Both shapes describe the same contiguous allocation. The metadata stays live through synchronization.
+    fn tensor<'b>(
+        &'b self,
+        layout: &'b TensorLayout,
+        storage_dims: &'b [i64; 1],
+    ) -> Result<Descriptor<'b>> {
+        // Represent scalars as one-element vectors for the elementwise kernel.
+        let (dims, strides): (&[i64], &[i64]) = if layout.dims.is_empty() {
+            (&[1], &[1])
+        } else {
+            (&layout.dims, &layout.strides)
+        };
+        // The validated offset is relative to the allocation base. The descriptor borrows the buffer and its metadata through synchronization.
         let tensor = unsafe {
             ffi::aclCreateTensor(
                 dims.as_ptr(),
-                1,
+                dims.len() as u64,
                 ffi::ACL_FLOAT,
-                STRIDE.as_ptr(),
-                0,
+                strides.as_ptr(),
+                layout.offset,
                 ffi::ACL_FORMAT_ND,
-                dims.as_ptr(),
+                storage_dims.as_ptr(),
                 1,
                 self.allocation.ptr,
             )
@@ -57,26 +66,42 @@ impl<'a> Buffer<'a> {
 
     /// Add equal-length vectors on one device and wait for the result.
     pub fn add(&self, rhs: &Self) -> Result<Self> {
-        let device = self.allocation.device;
-        if !ptr::eq(device, rhs.allocation.device) {
-            return Err(Error::DeviceMismatch);
-        }
         if self.len != rhs.len {
             return Err(Error::LengthMismatch {
                 lhs: self.len,
                 rhs: rhs.len,
             });
         }
-        let dims = [i64::try_from(self.len).map_err(|_| Error::SizeOverflow)?];
-        let output = Self::allocate(device, self.len)?;
-        if self.len == 0 {
+        let layout = TensorLayout::new(&[self.len], &[1], 0)?;
+        self.add_views(rhs, &layout, &layout)
+    }
+
+    pub(crate) fn add_views(
+        &self,
+        rhs: &Self,
+        lhs_layout: &TensorLayout,
+        rhs_layout: &TensorLayout,
+    ) -> Result<Self> {
+        let device = self.allocation.device;
+        if !ptr::eq(device, rhs.allocation.device) {
+            return Err(Error::DeviceMismatch);
+        }
+        if lhs_layout.dims != rhs_layout.dims {
+            return Err(Error::InvalidLayout("add expects equal view shapes"));
+        }
+        let lhs_storage = lhs_layout.storage_dims(self.len)?;
+        let rhs_storage = rhs_layout.storage_dims(rhs.len)?;
+        let (out_layout, len) = lhs_layout.contiguous()?;
+        let output = Self::allocate(device, len)?;
+        if len == 0 {
             return Ok(output);
         }
 
         {
-            let lhs = self.tensor(&dims)?;
-            let rhs = rhs.tensor(&dims)?;
-            let out = output.tensor(&dims)?;
+            let out_storage = out_layout.storage_dims(len)?;
+            let lhs = self.tensor(lhs_layout, &lhs_storage)?;
+            let rhs = rhs.tensor(rhs_layout, &rhs_storage)?;
+            let out = output.tensor(&out_layout, &out_storage)?;
             let mut value = 1.0f32;
             let alpha = Descriptor {
                 device,
@@ -88,7 +113,7 @@ impl<'a> Buffer<'a> {
 
             let mut bytes = 0;
             let mut executor = ptr::null_mut();
-            // The three descriptors have identical lengths. The output has its own allocation.
+            // Both inputs have the output's logical shape, independent of their physical storage lengths.
             check("aclnnAddGetWorkspaceSize", unsafe {
                 ffi::aclnnAddGetWorkspaceSize(
                     lhs.ptr,

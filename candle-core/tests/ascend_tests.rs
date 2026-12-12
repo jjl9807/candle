@@ -1,10 +1,80 @@
-use candle_core::{Device, Error};
+use candle_core::{DType, Device, Error, Layout, Result, Tensor};
 
 fn without_backtrace(mut error: Error) -> Error {
     while let Error::WithBacktrace { inner, .. } = error {
         error = *inner;
     }
     error
+}
+
+fn check_addition(device: &Device) -> Result<()> {
+    // All inputs and sums are exactly representable in f32.
+    let check = |sum: Tensor, dims: &[usize], expected: &[f32]| -> Result<()> {
+        assert!(sum.device().same_device(device));
+        assert_eq!(sum.dtype(), DType::F32);
+        assert_eq!(sum.layout(), &Layout::contiguous(dims));
+        assert_eq!(sum.flatten_all()?.to_vec1::<f32>()?, expected);
+        Ok(())
+    };
+
+    let values = [-1.5f32, 0., 2.25, 3.5, -4., 5.];
+    let padded = [9f32, 10., 11., 0.5, -5., -1.25, -3.5, -1., -2.];
+    let x = Tensor::from_slice(&values, (2, 3), device)?;
+    let y = Tensor::from_slice(&padded, (3, 3), device)?;
+    let rows = y.narrow(0, 1, 2)?;
+    assert_eq!(rows.layout().start_offset(), 3);
+    check(x.add(&x)?, &[2, 3], &[-3., 0., 4.5, 7., -8., 10.])?;
+    check(rows.add(&x)?, &[2, 3], &[-1., -5., 1., 0., -5., 3.])?;
+    check(
+        x.t()?.add(&rows.t()?)?,
+        &[3, 2],
+        &[-1., 0., -5., -5., 1., 3.],
+    )?;
+
+    let bias = rows.get(0)?;
+    assert!(matches!(
+        without_backtrace(x.add(&bias).unwrap_err()),
+        Error::ShapeMismatchBinaryOp { op: "add", .. }
+    ));
+    check(
+        x.broadcast_add(&bias)?,
+        &[2, 3],
+        &[-1., -5., 1., 4., -9., 3.75],
+    )?;
+    let expanded = bias.broadcast_as((2, 3))?;
+    assert_eq!(expanded.stride(), [0, 1]);
+    check(
+        expanded.add(&expanded)?,
+        &[2, 3],
+        &[1., -10., -2.5, 1., -10., -2.5],
+    )?;
+    let column = x.narrow(1, 1, 1)?;
+    check(
+        column.broadcast_add(&bias)?,
+        &[2, 3],
+        &[0.5, -5., -1.25, -3.5, -9., -5.25],
+    )?;
+
+    let scalar = Tensor::new(0.5f32, device)?;
+    check(scalar.add(&scalar)?, &[], &[1.])?;
+    check(
+        scalar.broadcast_add(&x)?,
+        &[2, 3],
+        &[-1., 0.5, 2.75, 4., -3.5, 5.5],
+    )?;
+    let empty = Tensor::zeros((0, 3), DType::F32, device)?;
+    check(empty.add(&empty)?, &[0, 3], &[])?;
+    check(empty.broadcast_add(&bias)?, &[0, 3], &[])?;
+
+    assert_eq!(x.flatten_all()?.to_vec1::<f32>()?, values);
+    assert_eq!(y.flatten_all()?.to_vec1::<f32>()?, padded);
+    assert_eq!(scalar.to_scalar::<f32>()?, 0.5);
+    Ok(())
+}
+
+#[test]
+fn addition_cpu_reference() -> Result<()> {
+    check_addition(&Device::Cpu)
 }
 
 #[cfg(not(feature = "ascend"))]
@@ -22,7 +92,7 @@ fn ascend_disabled() {
 #[ignore = "requires CANN and an accessible Ascend device"]
 fn ascend_device_and_storage() -> anyhow::Result<()> {
     use candle_core::quantized::{GgmlDType, QTensor};
-    use candle_core::{DType, DeviceLocation, Tensor};
+    use candle_core::DeviceLocation;
     use safetensors::tensor::View;
 
     let ordinal = match std::env::var("CANDLE_CANN_DEVICE") {
@@ -110,7 +180,7 @@ fn ascend_device_and_storage() -> anyhow::Result<()> {
             Error::DeviceMismatchBinaryOp { .. }
         ));
         assert!(matches!(
-            without_backtrace(input.add(&input).unwrap_err()),
+            without_backtrace(input.mul(&input).unwrap_err()),
             Error::UnsupportedAscendOp(_)
         ));
         input
@@ -140,5 +210,6 @@ fn ascend_device_and_storage() -> anyhow::Result<()> {
     let device = Device::new_ascend(ordinal)?;
     let zeros = Tensor::zeros((2, 3), DType::F32, &device)?;
     assert_eq!(zeros.to_vec2::<f32>()?, [[0.; 3]; 2]);
+    check_addition(&device)?;
     Ok(())
 }

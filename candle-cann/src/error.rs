@@ -20,6 +20,7 @@ pub enum Error {
         count: u32,
     },
     DeviceMismatch,
+    InvalidLayout(&'static str),
     LengthMismatch {
         lhs: usize,
         rhs: usize,
@@ -50,6 +51,7 @@ impl fmt::Display for Error {
                 write!(f, "invalid device {ordinal} ({count} visible devices)")
             }
             Self::DeviceMismatch => write!(f, "buffers belong to different device contexts"),
+            Self::InvalidLayout(reason) => write!(f, "invalid tensor layout: {reason}"),
             Self::LengthMismatch { lhs, rhs } => {
                 write!(f, "cannot add vectors of lengths {lhs} and {rhs}")
             }

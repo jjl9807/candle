@@ -5,7 +5,7 @@ use crate::op::{BinaryOpT, CmpOp, ReduceOp, UnaryOpT};
 use crate::{
     CpuStorage, CpuStorageRef, DType, DeviceLocation, Error, Layout, Result, Shape, WithDType,
 };
-use candle_cann::{SharedBuffer, SharedDevice};
+use candle_cann::{SharedBuffer, SharedDevice, TensorLayout};
 
 #[derive(Debug, Clone)]
 pub struct AscendDevice(SharedDevice);
@@ -149,8 +149,18 @@ impl BackendStorage for AscendStorage {
         Err(Error::UnsupportedAscendOp(B::NAME).bt())
     }
 
-    fn binary_impl<B: BinaryOpT>(&self, _: &Self, _: &Layout, _: &Layout) -> Result<Self> {
-        Err(Error::UnsupportedAscendOp(B::NAME).bt())
+    fn binary_impl<B: BinaryOpT>(
+        &self,
+        rhs: &Self,
+        lhs_l: &Layout,
+        rhs_l: &Layout,
+    ) -> Result<Self> {
+        if B::KERNEL != crate::op::Add::KERNEL {
+            return Err(Error::UnsupportedAscendOp(B::NAME).bt());
+        }
+        let view = |l: &Layout| TensorLayout::new(l.dims(), l.stride(), l.start_offset());
+        let buffer = self.buffer.add(&rhs.buffer, view(lhs_l)?, view(rhs_l)?)?;
+        Ok(self.device.storage(buffer))
     }
 
     fn where_cond(&self, _: &Layout, _: &Self, _: &Layout, _: &Self, _: &Layout) -> Result<Self> {

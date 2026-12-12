@@ -8,14 +8,17 @@ Install the CANN toolkit, matching operator package and driver. Use an account w
 
 ### Candle tensors
 
-From the repository root, enable the `ascend` feature of `candle-core` and run the device test explicitly. Adjust the installation path and visible device ordinal as needed.
+From the repository root, enable the `ascend` feature of `candle-core`. Adjust the installation path and visible device ordinal as needed.
 
 ```sh
 source /usr/local/Ascend/cann/set_env.sh
+CANDLE_CANN_DEVICE=0 cargo run -p candle-core --features ascend --example ascend_basics
 CANDLE_CANN_DEVICE=0 cargo test -p candle-core --features ascend --test ascend_tests -- --ignored
 ```
 
-On AArch64 hosts with FP16 arithmetic, the `gemm-f16` dependency may require `RUSTFLAGS="-C target-feature=+fp16"` to compile. The Ascend storage backend currently accepts `F32` tensors only.
+On AArch64 hosts with FP16 arithmetic, the `gemm-f16` dependency may require `RUSTFLAGS="-C target-feature=+fp16"` to compile. The Ascend backend currently accepts `F32` tensors only.
+
+The [example](../candle-core/examples/ascend_basics.rs) adds two matrices, broadcasts a bias across their rows and checks the final result against the CPU. Both additions run on the device. The expected output is `[[11.5, 23.0, 32.0], [15.0, 25.0, 35.5]]`.
 
 ```rust
 use candle_core::{Device, Result, Tensor};
@@ -24,15 +27,16 @@ fn main() -> Result<()> {
     let npu = Device::new_ascend(0)?;
     let cpu = Tensor::from_slice(&[1f32, 2., 3., 4.], (2, 2), &Device::Cpu)?;
     let input = cpu.to_device(&npu)?;
-    let copy = input.copy()?;
-    copy.get(1)?.zero_set()?;
-    assert_eq!(copy.to_device(&Device::Cpu)?.to_vec2::<f32>()?, [[1., 2.], [0., 0.]]);
-    assert_eq!(input.to_vec2::<f32>()?, [[1., 2.], [3., 4.]]);
+    let bias = Tensor::new(&[0.5f32, -1.], &npu)?;
+    let output = input.add(&input)?.broadcast_add(&bias)?;
+    assert_eq!(output.to_vec2::<f32>()?, [[2.5, 3.], [6.5, 7.]]);
     Ok(())
 }
 ```
 
-Uploads, reads, `Tensor::zeros`, contiguous `zero_set` and device-to-device `copy` are supported. Transfers and copies preserve offsets and strides by copying the entire backing allocation. Arithmetic including `Tensor::add`, general strided copies, nonzero fills, random generation and quantization return errors. The default build requires no CANN installation.
+`Tensor::add` requires identical shapes. Use `broadcast_add` for compatible shapes such as `[B, N]` and `[N]`. The backend passes slice offsets, transposed strides and zero-stride broadcast views to `aclnnAdd`. Each nonempty sum has its own contiguous output buffer.
+
+Uploads, reads, `Tensor::zeros`, contiguous `zero_set` and device-to-device `copy` are supported. Transfers and copies preserve offsets and strides by copying the entire backing allocation. Other arithmetic operations, general strided copies, nonzero fills, random generation and quantization return errors. The default build requires no CANN installation.
 
 ### Standalone vector addition
 
