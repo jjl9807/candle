@@ -1,10 +1,11 @@
-//! Subset of acl/acl_rt.h, aclnn/acl_meta.h and aclnnop/aclnn_add.h used by this crate.
+//! AscendCL and ACLNN declarations used by this crate.
 
 use std::ffi::{c_char, c_void};
 
 pub type Handle = *mut c_void;
 pub const ACL_FLOAT: i32 = 0;
 pub const ACL_FORMAT_ND: i32 = 2;
+pub const KEEP_DTYPE: i8 = 0;
 pub const ACL_MEM_MALLOC_NORMAL_ONLY: i32 = 2;
 pub const ACL_MEMCPY_HOST_TO_DEVICE: i32 = 1;
 pub const ACL_MEMCPY_DEVICE_TO_HOST: i32 = 2;
@@ -66,4 +67,34 @@ unsafe extern "C" {
         executor: *mut Handle,
     ) -> i32;
     pub fn aclnnAdd(workspace: Handle, bytes: u64, executor: Handle, stream: Handle) -> i32;
+    pub fn aclnnMmGetWorkspaceSize(
+        lhs: *const c_void,
+        rhs: *const c_void,
+        out: Handle,
+        cube_math_type: i8,
+        bytes: *mut u64,
+        executor: *mut Handle,
+    ) -> i32;
+    pub fn aclnnMm(workspace: Handle, bytes: u64, executor: Handle, stream: Handle) -> i32;
+    pub fn aclnnReluGetWorkspaceSize(
+        input: *const c_void,
+        out: Handle,
+        bytes: *mut u64,
+        executor: *mut Handle,
+    ) -> i32;
+    pub fn aclnnRelu(workspace: Handle, bytes: u64, executor: Handle, stream: Handle) -> i32;
+    pub fn aclnnInplaceNanToNumGetWorkspaceSize(
+        output: Handle,
+        nan: f32,
+        posinf: f32,
+        neginf: f32,
+        bytes: *mut u64,
+        executor: *mut Handle,
+    ) -> i32;
+    pub fn aclnnInplaceNanToNum(
+        workspace: Handle,
+        bytes: u64,
+        executor: Handle,
+        stream: Handle,
+    ) -> i32;
 }

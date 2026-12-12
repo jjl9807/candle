@@ -16,6 +16,14 @@ pub struct AscendStorage {
     buffer: SharedBuffer,
 }
 
+fn view(layout: &Layout) -> Result<TensorLayout> {
+    Ok(TensorLayout::new(
+        layout.dims(),
+        layout.stride(),
+        layout.start_offset(),
+    )?)
+}
+
 impl AscendDevice {
     fn storage(&self, buffer: SharedBuffer) -> AscendStorage {
         AscendStorage {
@@ -145,8 +153,11 @@ impl BackendStorage for AscendStorage {
         Err(Error::UnsupportedAscendOp("to_dtype").bt())
     }
 
-    fn unary_impl<B: UnaryOpT>(&self, _: &Layout) -> Result<Self> {
-        Err(Error::UnsupportedAscendOp(B::NAME).bt())
+    fn unary_impl<B: UnaryOpT>(&self, layout: &Layout) -> Result<Self> {
+        if B::KERNEL != crate::op::Relu::KERNEL {
+            return Err(Error::UnsupportedAscendOp(B::NAME).bt());
+        }
+        Ok(self.device.storage(self.buffer.relu(view(layout)?)?))
     }
 
     fn binary_impl<B: BinaryOpT>(
@@ -158,7 +169,6 @@ impl BackendStorage for AscendStorage {
         if B::KERNEL != crate::op::Add::KERNEL {
             return Err(Error::UnsupportedAscendOp(B::NAME).bt());
         }
-        let view = |l: &Layout| TensorLayout::new(l.dims(), l.stride(), l.start_offset());
         let buffer = self.buffer.add(&rhs.buffer, view(lhs_l)?, view(rhs_l)?)?;
         Ok(self.device.storage(buffer))
     }
@@ -281,12 +291,18 @@ impl BackendStorage for AscendStorage {
 
     fn matmul(
         &self,
-        _: &Self,
-        _: (usize, usize, usize, usize),
-        _: &Layout,
-        _: &Layout,
+        rhs: &Self,
+        (batch, m, n, k): (usize, usize, usize, usize),
+        lhs_l: &Layout,
+        rhs_l: &Layout,
     ) -> Result<Self> {
-        Err(Error::UnsupportedAscendOp("matmul").bt())
+        if batch != 1 || lhs_l.dims() != [m, k] || rhs_l.dims() != [k, n] {
+            return Err(Error::UnsupportedAscendOp("batched matmul").bt());
+        }
+        let buffer = self
+            .buffer
+            .matmul(&rhs.buffer, view(lhs_l)?, view(rhs_l)?)?;
+        Ok(self.device.storage(buffer))
     }
 
     fn copy_strided_src(&self, _: &mut Self, _: usize, _: &Layout) -> Result<()> {

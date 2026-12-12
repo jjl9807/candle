@@ -33,6 +33,7 @@ criterion = { workspace = true }
 
 [features]
 default = []
+ascend = ["candle/ascend"]
 accelerate = ["dep:accelerate-src", "candle/accelerate"]
 cuda = ["candle/cuda"]
 cutile = ["cuda", "candle/cutile", "dep:candle-kernels"]

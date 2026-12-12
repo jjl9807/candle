@@ -15,6 +15,15 @@ fn shared_device_at_exit() -> Result<(), Box<dyn std::error::Error>> {
     drop(SharedDevice::open(ordinal)?);
     let device = SharedDevice::open(ordinal)?;
     assert!(matches!(Runtime::init(), Err(Error::AlreadyInitialized)));
+    {
+        let empty = device.zeros(0)?;
+        let product = empty.matmul(
+            &empty,
+            TensorLayout::new(&[2, 0], &[0, 1], 0)?,
+            TensorLayout::new(&[0, 3], &[3, 1], 0)?,
+        )?;
+        assert_eq!(product.to_vec()?, [0.; 6]);
+    }
     let mut buffer = device.upload(vec![1., 2., 3., 4.])?;
     drop(device);
     assert!(matches!(
@@ -24,6 +33,10 @@ fn shared_device_at_exit() -> Result<(), Box<dyn std::error::Error>> {
     buffer.zero_range(1..3)?;
     assert_eq!(buffer.to_vec()?, [1., 0., 0., 4.]);
     let pair = |offset| TensorLayout::new(&[2], &[1], offset);
+    assert!(matches!(
+        buffer.relu(pair(3)?),
+        Err(Error::InvalidLayout(_))
+    ));
     assert!(matches!(
         buffer.add(&buffer, pair(0)?, pair(3)?),
         Err(Error::InvalidLayout(_))

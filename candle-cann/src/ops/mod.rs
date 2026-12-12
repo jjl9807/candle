@@ -3,6 +3,11 @@ use crate::memory::Allocation;
 use crate::{ffi, Buffer, Device, Error, Result, TensorLayout};
 use std::ptr;
 
+pub(crate) enum BinaryOp {
+    Add,
+    Matmul,
+}
+
 struct Descriptor<'a> {
     device: &'a Device<'a>,
     ptr: ffi::Handle,
@@ -13,6 +18,17 @@ enum Kind {
     Tensor,
     Scalar,
     Executor,
+}
+
+impl<'a> Descriptor<'a> {
+    fn scalar(device: &'a Device<'a>, value: &'a mut f32) -> Result<Self> {
+        let ptr = unsafe { ffi::aclCreateScalar(ptr::from_mut(value).cast(), ffi::ACL_FLOAT) };
+        Ok(Self {
+            device,
+            ptr: non_null("aclCreateScalar", ptr)?,
+            kind: Kind::Scalar,
+        })
+    }
 }
 
 impl Drop for Descriptor<'_> {
@@ -73,11 +89,12 @@ impl<'a> Buffer<'a> {
             });
         }
         let layout = TensorLayout::new(&[self.len], &[1], 0)?;
-        self.add_views(rhs, &layout, &layout)
+        self.binary(BinaryOp::Add, rhs, &layout, &layout)
     }
 
-    pub(crate) fn add_views(
+    pub(crate) fn binary(
         &self,
+        op: BinaryOp,
         rhs: &Self,
         lhs_layout: &TensorLayout,
         rhs_layout: &TensorLayout,
@@ -86,66 +103,134 @@ impl<'a> Buffer<'a> {
         if !ptr::eq(device, rhs.allocation.device) {
             return Err(Error::DeviceMismatch);
         }
-        if lhs_layout.dims != rhs_layout.dims {
-            return Err(Error::InvalidLayout("add expects equal view shapes"));
-        }
+        let (out_layout, len) = match op {
+            BinaryOp::Add => {
+                if lhs_layout.dims != rhs_layout.dims {
+                    return Err(Error::InvalidLayout("add expects equal view shapes"));
+                }
+                lhs_layout.contiguous()?
+            }
+            BinaryOp::Matmul => lhs_layout.matmul_output(rhs_layout)?,
+        };
         let lhs_storage = lhs_layout.storage_dims(self.len)?;
         let rhs_storage = rhs_layout.storage_dims(rhs.len)?;
-        let (out_layout, len) = lhs_layout.contiguous()?;
-        let output = Self::allocate(device, len)?;
-        if len == 0 {
-            return Ok(output);
+        if len == 0 || lhs_layout.dims.contains(&0) {
+            // A matrix product with K = 0 can have a nonempty, all-zero result.
+            return device.zeros(len);
         }
-
+        let output = Self::allocate(device, len)?;
         {
             let out_storage = out_layout.storage_dims(len)?;
             let lhs = self.tensor(lhs_layout, &lhs_storage)?;
             let rhs = rhs.tensor(rhs_layout, &rhs_storage)?;
             let out = output.tensor(&out_layout, &out_storage)?;
-            let mut value = 1.0f32;
-            let alpha = Descriptor {
-                device,
-                ptr: non_null("aclCreateScalar", unsafe {
-                    ffi::aclCreateScalar(ptr::from_mut(&mut value).cast(), ffi::ACL_FLOAT)
-                })?,
-                kind: Kind::Scalar,
-            };
-
-            let mut bytes = 0;
-            let mut executor = ptr::null_mut();
-            // Both inputs have the output's logical shape, independent of their physical storage lengths.
-            check("aclnnAddGetWorkspaceSize", unsafe {
-                ffi::aclnnAddGetWorkspaceSize(
-                    lhs.ptr,
-                    rhs.ptr,
-                    alpha.ptr,
-                    out.ptr,
-                    &mut bytes,
-                    &mut executor,
-                )
-            })?;
-            non_null("aclnnAddGetWorkspaceSize", executor)?;
-            // Take explicit ownership before workspace allocation, which can fail before the second call.
-            check("aclSetAclOpExecutorRepeatable", unsafe {
-                ffi::aclSetAclOpExecutorRepeatable(executor)
-            })?;
-            let executor = Descriptor {
-                device,
-                ptr: executor,
-                kind: Kind::Executor,
-            };
-            let workspace = Allocation::new(
-                device,
-                usize::try_from(bytes).map_err(|_| Error::SizeOverflow)?,
-            )?;
-            // Even a failed submission can have queued work. Synchronize before any guard goes out of scope.
-            let submission = check("aclnnAdd", unsafe {
-                ffi::aclnnAdd(workspace.ptr, bytes, executor.ptr, device.stream)
-            });
-            let completion = device.synchronize();
-            submission?;
-            completion?;
+            match op {
+                BinaryOp::Add => {
+                    let mut value = 1.0f32;
+                    let alpha = Descriptor::scalar(device, &mut value)?;
+                    execute(
+                        device,
+                        "aclnnAddGetWorkspaceSize",
+                        |bytes, executor| unsafe {
+                            ffi::aclnnAddGetWorkspaceSize(
+                                lhs.ptr, rhs.ptr, alpha.ptr, out.ptr, bytes, executor,
+                            )
+                        },
+                        "aclnnAdd",
+                        ffi::aclnnAdd,
+                    )?;
+                }
+                BinaryOp::Matmul => execute(
+                    device,
+                    "aclnnMmGetWorkspaceSize",
+                    |bytes, executor| unsafe {
+                        ffi::aclnnMmGetWorkspaceSize(
+                            lhs.ptr,
+                            rhs.ptr,
+                            out.ptr,
+                            ffi::KEEP_DTYPE,
+                            bytes,
+                            executor,
+                        )
+                    },
+                    "aclnnMm",
+                    ffi::aclnnMm,
+                )?,
+            }
         }
         Ok(output)
     }
+
+    pub(crate) fn relu(&self, layout: &TensorLayout) -> Result<Self> {
+        let device = self.allocation.device;
+        let storage = layout.storage_dims(self.len)?;
+        let (out_layout, len) = layout.contiguous()?;
+        let output = Self::allocate(device, len)?;
+        if len != 0 {
+            let out_storage = out_layout.storage_dims(len)?;
+            let input = self.tensor(layout, &storage)?;
+            let out = output.tensor(&out_layout, &out_storage)?;
+            execute(
+                device,
+                "aclnnReluGetWorkspaceSize",
+                |bytes, executor| unsafe {
+                    ffi::aclnnReluGetWorkspaceSize(input.ptr, out.ptr, bytes, executor)
+                },
+                "aclnnRelu",
+                ffi::aclnnRelu,
+            )?;
+            // aclnnRelu propagates NaN on Ascend 910B2. Match Candle's f32::max(x, 0.) on the independent output.
+            execute(
+                device,
+                "aclnnInplaceNanToNumGetWorkspaceSize",
+                |bytes, executor| unsafe {
+                    ffi::aclnnInplaceNanToNumGetWorkspaceSize(
+                        out.ptr,
+                        0.,
+                        f32::INFINITY,
+                        f32::NEG_INFINITY,
+                        bytes,
+                        executor,
+                    )
+                },
+                "aclnnInplaceNanToNum",
+                ffi::aclnnInplaceNanToNum,
+            )?;
+        }
+        Ok(output)
+    }
+}
+
+// Keep all caller-owned descriptors alive through both phases and stream synchronization.
+fn execute(
+    device: &Device<'_>,
+    query_name: &'static str,
+    query: impl FnOnce(&mut u64, &mut ffi::Handle) -> i32,
+    op_name: &'static str,
+    launch: unsafe extern "C" fn(ffi::Handle, u64, ffi::Handle, ffi::Handle) -> i32,
+) -> Result<()> {
+    let mut bytes = 0;
+    let mut executor = ptr::null_mut();
+    check(query_name, query(&mut bytes, &mut executor))?;
+    non_null(query_name, executor)?;
+    // Take explicit ownership before workspace allocation, which can fail before the second call.
+    check("aclSetAclOpExecutorRepeatable", unsafe {
+        ffi::aclSetAclOpExecutorRepeatable(executor)
+    })?;
+    let executor = Descriptor {
+        device,
+        ptr: executor,
+        kind: Kind::Executor,
+    };
+    let workspace = Allocation::new(
+        device,
+        usize::try_from(bytes).map_err(|_| Error::SizeOverflow)?,
+    )?;
+    // Even a failed submission can have queued work. Synchronize before any guard goes out of scope.
+    let submission = check(op_name, unsafe {
+        launch(workspace.ptr, bytes, executor.ptr, device.stream)
+    });
+    let completion = device.synchronize();
+    submission?;
+    completion
 }

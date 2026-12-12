@@ -77,6 +77,103 @@ fn addition_cpu_reference() -> Result<()> {
     check_addition(&Device::Cpu)
 }
 
+fn check_matmul(device: &Device) -> Result<()> {
+    let inputs = [9f32, 8., 7., 1., 2., -1., 0., -1., 2.];
+    let weights = [
+        6f32, 5., 4., 1., 0., 0., 0., 1., 0., 0., 0., 1., 1., -1., 1.,
+    ];
+    let padded_x = Tensor::from_slice(&inputs, (3, 3), device)?;
+    let padded_w = Tensor::from_slice(&weights, (5, 3), device)?;
+    let x = padded_x.narrow(0, 1, 2)?;
+    let w = padded_w.narrow(0, 1, 4)?.t()?;
+    assert_eq!(x.layout().start_offset(), 3);
+    assert_eq!(w.layout().start_offset(), 3);
+    assert_eq!(w.stride(), [1, 3]);
+
+    let product = x.matmul(&w)?;
+    assert!(product.device().same_device(device));
+    assert_eq!(product.dtype(), DType::F32);
+    assert_eq!(product.layout(), &Layout::contiguous((2, 4)));
+    assert_eq!(
+        product.to_vec2::<f32>()?,
+        [[1., 2., -1., -2.], [0., -1., 2., 3.]]
+    );
+    product.zero_set()?;
+    assert_eq!(padded_x.flatten_all()?.to_vec1::<f32>()?, inputs);
+    assert_eq!(padded_w.flatten_all()?.to_vec1::<f32>()?, weights);
+
+    let rhs = Tensor::new(&[[1f32, 2.], [-1., 1.], [0., 1.]], device)?;
+    assert_eq!(x.matmul(&rhs)?.to_vec2::<f32>()?, [[-1., 3.], [1., 1.]]);
+    let empty = Tensor::zeros((2, 0), DType::F32, device)?;
+    let zeros = empty.matmul(&Tensor::zeros((0, 3), DType::F32, device)?)?;
+    assert!(zeros.device().same_device(device));
+    assert_eq!(zeros.to_vec2::<f32>()?, [[0.; 3]; 2]);
+    let no_rows = Tensor::zeros((0, 3), DType::F32, device)?.matmul(&rhs)?;
+    assert_eq!(no_rows.dims(), [0, 2]);
+    assert!(no_rows.flatten_all()?.to_vec1::<f32>()?.is_empty());
+    assert!(matches!(
+        without_backtrace(x.matmul(&x).unwrap_err()),
+        Error::ShapeMismatchBinaryOp { op: "matmul", .. }
+    ));
+    if device.is_ascend() {
+        // A batch of one is still a rank-three operation.
+        assert!(matches!(
+            without_backtrace(x.unsqueeze(0)?.matmul(&rhs.unsqueeze(0)?).unwrap_err()),
+            Error::UnsupportedAscendOp(_)
+        ));
+    }
+    Ok(())
+}
+
+fn check_relu(device: &Device) -> Result<()> {
+    let values = [
+        9f32,
+        8.,
+        7.,
+        6.,
+        -3.5,
+        -0.,
+        0.,
+        1.5,
+        f32::NEG_INFINITY,
+        f32::INFINITY,
+        f32::NAN,
+        -0.25,
+    ];
+    let input = Tensor::from_slice(&values, (3, 4), device)?;
+    let view = input.narrow(0, 1, 2)?.t()?;
+    let output = view.relu()?;
+    assert!(output.device().same_device(device));
+    assert_eq!(output.dtype(), DType::F32);
+    assert_eq!(output.layout(), &Layout::contiguous((4, 2)));
+    // Candle's f32 ReLU uses max(x, 0), so a NaN input produces zero.
+    assert_eq!(
+        output.to_vec2::<f32>()?,
+        [[0., 0.], [0., f32::INFINITY], [0., 0.], [1.5, 0.]]
+    );
+    output.zero_set()?;
+    let original = input.flatten_all()?.to_vec1::<f32>()?;
+    for (actual, expected) in original.iter().zip(values) {
+        assert_eq!(actual.to_bits(), expected.to_bits());
+    }
+    assert_eq!(input.get(1)?.get(0)?.relu()?.to_scalar::<f32>()?, 0.);
+    let empty = Tensor::zeros((0, 4), DType::F32, device)?.relu()?;
+    assert!(empty.device().same_device(device));
+    assert_eq!(empty.dims(), [0, 4]);
+    assert!(empty.flatten_all()?.to_vec1::<f32>()?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn matmul_cpu_reference() -> Result<()> {
+    check_matmul(&Device::Cpu)
+}
+
+#[test]
+fn relu_cpu_reference() -> Result<()> {
+    check_relu(&Device::Cpu)
+}
+
 #[cfg(not(feature = "ascend"))]
 #[test]
 fn ascend_disabled() {
@@ -183,6 +280,10 @@ fn ascend_device_and_storage() -> anyhow::Result<()> {
             without_backtrace(input.mul(&input).unwrap_err()),
             Error::UnsupportedAscendOp(_)
         ));
+        assert!(matches!(
+            without_backtrace(input.sqrt().unwrap_err()),
+            Error::UnsupportedAscendOp(_)
+        ));
         input
     };
 
@@ -211,5 +312,7 @@ fn ascend_device_and_storage() -> anyhow::Result<()> {
     let zeros = Tensor::zeros((2, 3), DType::F32, &device)?;
     assert_eq!(zeros.to_vec2::<f32>()?, [[0.; 3]; 2]);
     check_addition(&device)?;
+    check_matmul(&device)?;
+    check_relu(&device)?;
     Ok(())
 }

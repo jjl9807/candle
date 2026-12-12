@@ -4,7 +4,7 @@ This crate wraps CANN for Candle's optional Ascend backend. It also provides a s
 
 ## Run on an Ascend device
 
-Install the CANN toolkit, matching operator package and driver. Use an account with access to a device. The build script looks for libraries under `$ASCEND_HOME_PATH/lib64`. The native linker needs `libascendcl`, `libnnopbase` and `libopapi`.
+The examples below were tested on an Ascend 910B2 with CANN 9.2.0. Install the CANN toolkit, matching operator package and driver. Use an account with access to a device. The build script looks for libraries under `$ASCEND_HOME_PATH/lib64`. The native linker needs `libascendcl`, `libnnopbase` and `libopapi`.
 
 ### Candle tensors
 
@@ -36,7 +36,23 @@ fn main() -> Result<()> {
 
 `Tensor::add` requires identical shapes. Use `broadcast_add` for compatible shapes such as `[B, N]` and `[N]`. The backend passes slice offsets, transposed strides and zero-stride broadcast views to `aclnnAdd`. Each nonempty sum has its own contiguous output buffer.
 
-Uploads, reads, `Tensor::zeros`, contiguous `zero_set` and device-to-device `copy` are supported. Transfers and copies preserve offsets and strides by copying the entire backing allocation. Other arithmetic operations, general strided copies, nonzero fills, random generation and quantization return errors. The default build requires no CANN installation.
+Uploads, reads, `Tensor::zeros`, contiguous `zero_set` and device-to-device `copy` are supported. Transfers and copies preserve offsets and strides by copying the entire backing allocation. The default build requires no CANN installation.
+
+### Two-layer MLP
+
+The [MLP example](../candle-nn/examples/ascend_mlp.rs) runs the same `Linear → ReLU → Linear` forward pass on CPU and Ascend. It builds deterministic inputs and weights with no dataset or model download. Enable the `ascend` feature of `candle-nn` from the repository root.
+
+```sh
+source /usr/local/Ascend/cann/set_env.sh
+CANDLE_CANN_DEVICE=0 cargo run -p candle-nn --features ascend --example ascend_mlp
+CANDLE_CANN_DEVICE=0 cargo test -p candle-nn --features ascend --example ascend_mlp -- --include-ignored
+```
+
+The small example produces `[[6, 5], [2, -1]]`. The larger example uses two rows of 784 inputs, 100 hidden units and 10 outputs. Integer-valued inputs and weights require exact agreement. For fractional values each result must satisfy `abs(npu - cpu) <= 1e-5 + 1e-4 * abs(cpu)`. The example reports the maximum absolute error and the maximum relative error over nonzero CPU outputs.
+
+`Tensor::matmul` uses `aclnnMm` with `cubeMathType = 0` for two `F32` matrices shaped `[M, K]` and `[K, N]`. It accepts the transposed weight view produced by `Linear`. Bias addition uses the existing broadcast path. `Tensor::relu` uses `aclnnRelu` followed by `aclnnInplaceNanToNum` on the new output buffer. This extra device operation maps NaN to zero to match Candle's CPU behavior and preserves positive infinity. Intermediate results stay on the device until the example reads the final output.
+
+The backend supports single-device `F32` inference with these operations. Batched matrix multiplication, general strided copies, nonzero fills, random generation, quantization and training are outside this scope. Unsupported operations return errors without silently moving tensors to the CPU.
 
 ### Standalone vector addition
 

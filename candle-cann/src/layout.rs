@@ -42,14 +42,25 @@ impl TensorLayout {
     }
 
     pub(crate) fn contiguous(&self) -> Result<(Self, usize)> {
-        let mut strides = vec![0; self.dims.len()];
+        Self::contiguous_for(&self.dims)
+    }
+
+    pub(crate) fn matmul_output(&self, rhs: &Self) -> Result<(Self, usize)> {
+        match (self.dims.as_slice(), rhs.dims.as_slice()) {
+            ([m, k], [k2, n]) if k == k2 => Self::contiguous_for(&[*m, *n]),
+            _ => Err(Error::InvalidLayout("matmul expects [M, K] and [K, N]")),
+        }
+    }
+
+    fn contiguous_for(dims: &[i64]) -> Result<(Self, usize)> {
+        let mut strides = vec![0; dims.len()];
         let mut count = 1i64;
-        for (&dim, stride) in self.dims.iter().zip(&mut strides).rev() {
+        for (&dim, stride) in dims.iter().zip(&mut strides).rev() {
             *stride = count;
             count = count.checked_mul(dim).ok_or(Error::SizeOverflow)?;
         }
         let layout = Self {
-            dims: self.dims.clone(),
+            dims: dims.to_vec(),
             strides,
             offset: 0,
         };
@@ -90,6 +101,21 @@ mod tests {
         let empty = TensorLayout::new(&[0, 3], &[3, 1], 0)?;
         assert_eq!(empty.contiguous()?.1, 0);
         assert_eq!(empty.storage_dims(0)?, [0]);
+        Ok(())
+    }
+
+    #[test]
+    fn matmul_uses_logical_matrix_shapes() -> Result<()> {
+        let x = TensorLayout::new(&[2, 3], &[3, 1], 3)?;
+        let w = TensorLayout::new(&[3, 4], &[1, 3], 0)?;
+        let (out, len) = x.matmul_output(&w)?;
+        assert_eq!(len, 8);
+        assert_eq!(out.dims, [2, 4]);
+        assert_eq!(out.strides, [4, 1]);
+        assert_eq!(out.offset, 0);
+        assert!(x.matmul_output(&x).is_err());
+        let batched = TensorLayout::new(&[1, 3, 4], &[12, 4, 1], 0)?;
+        assert!(x.matmul_output(&batched).is_err());
         Ok(())
     }
 

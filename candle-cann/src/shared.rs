@@ -1,5 +1,6 @@
 //! Thread-safe clients of the single-threaded CANN runtime.
 
+use crate::ops::BinaryOp;
 use crate::{Buffer, Device, Error, Result, Runtime, TensorLayout};
 use std::collections::HashMap;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -255,6 +256,26 @@ impl SharedBuffer {
         lhs_layout: TensorLayout,
         rhs_layout: TensorLayout,
     ) -> Result<Self> {
+        self.binary(BinaryOp::Add, rhs, lhs_layout, rhs_layout)
+    }
+
+    /// Multiply two F32 matrices using their logical shapes and strides.
+    pub fn matmul(
+        &self,
+        rhs: &Self,
+        lhs_layout: TensorLayout,
+        rhs_layout: TensorLayout,
+    ) -> Result<Self> {
+        self.binary(BinaryOp::Matmul, rhs, lhs_layout, rhs_layout)
+    }
+
+    fn binary(
+        &self,
+        op: BinaryOp,
+        rhs: &Self,
+        lhs_layout: TensorLayout,
+        rhs_layout: TensorLayout,
+    ) -> Result<Self> {
         if self.device.ordinal() != rhs.device.ordinal() {
             return Err(Error::DeviceMismatch);
         }
@@ -262,8 +283,15 @@ impl SharedBuffer {
         self.device.allocate(move |session| {
             session
                 .get(lhs)?
-                .add_views(session.get(rhs)?, &lhs_layout, &rhs_layout)
+                .binary(op, session.get(rhs)?, &lhs_layout, &rhs_layout)
         })
+    }
+
+    /// Apply ReLU to a view and return a new contiguous buffer.
+    pub fn relu(&self, layout: TensorLayout) -> Result<Self> {
+        let id = self.id;
+        self.device
+            .allocate(move |session| session.get(id)?.relu(&layout))
     }
 
     pub fn zero_range(&mut self, range: std::ops::Range<usize>) -> Result<()> {
