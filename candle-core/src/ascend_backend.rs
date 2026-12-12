@@ -5,7 +5,7 @@ use crate::op::{BinaryOpT, CmpOp, ReduceOp, UnaryOpT};
 use crate::{
     CpuStorage, CpuStorageRef, DType, DeviceLocation, Error, Layout, Result, Shape, WithDType,
 };
-use candle_cann::{SharedBuffer, SharedDevice, TensorLayout};
+use cannrc::{SharedBuffer, SharedDevice, TensorLayout};
 
 #[derive(Debug, Clone)]
 pub struct AscendDevice(SharedDevice);
@@ -59,7 +59,7 @@ impl BackendDevice for AscendDevice {
             .dims()
             .iter()
             .try_fold(1usize, |n, &d| n.checked_mul(d))
-            .ok_or(candle_cann::Error::SizeOverflow)?;
+            .ok_or(cannrc::Error::SizeOverflow)?;
         Ok(self.storage(self.0.zeros(len)?))
     }
 

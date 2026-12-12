@@ -1,4 +1,4 @@
-use candle_cann::Runtime;
+use cannrc::Runtime;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);

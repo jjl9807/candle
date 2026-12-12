@@ -1,6 +1,6 @@
-# candle-cann
+# cannrc
 
-This crate wraps CANN for Candle's optional Ascend backend. It also provides a standalone example that adds two contiguous, equal-length `f32` vectors with `aclnnAdd`.
+`cannrc` is a standalone Rust wrapper for the CANN runtime and operators on Ascend devices. Candle's optional `ascend` backend uses it for device management, memory transfers and computation.
 
 ## Run on an Ascend device
 
@@ -56,7 +56,7 @@ The backend supports single-device `F32` inference with these operations. Batche
 
 ### Standalone vector addition
 
-Run the following from the `candle-cann` directory.
+Run the following from the `cannrc` directory.
 
 ```sh
 source /usr/local/Ascend/cann/set_env.sh

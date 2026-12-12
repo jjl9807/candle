@@ -46,7 +46,7 @@ impl Worker {
         let (sender, receiver) = mpsc::channel();
         let (ready, started) = mpsc::channel();
         let thread = thread::Builder::new()
-            .name("candle-cann".into())
+            .name("cannrc".into())
             .spawn(move || {
                 let mut runtime = match Runtime::init() {
                     Ok(runtime) => runtime,

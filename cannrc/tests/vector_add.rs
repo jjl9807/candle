@@ -1,4 +1,4 @@
-use candle_cann::{Error, Runtime};
+use cannrc::{Error, Runtime};
 
 #[test]
 #[ignore = "requires CANN and an accessible Ascend device"]

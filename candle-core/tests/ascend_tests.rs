@@ -210,7 +210,7 @@ fn ascend_device_and_storage() -> anyhow::Result<()> {
         assert!(device.same_device(&Device::new_ascend(ordinal)?));
         assert!(matches!(
             without_backtrace(Device::new_ascend(ordinal + 1).unwrap_err()),
-            Error::Ascend(candle_cann::Error::DeviceInUse { .. })
+            Error::Ascend(cannrc::Error::DeviceInUse { .. })
         ));
 
         let cpu = Tensor::from_slice(&data, (3, 3), &Device::Cpu)?;
@@ -306,7 +306,7 @@ fn ascend_device_and_storage() -> anyhow::Result<()> {
 
     assert!(matches!(
         without_backtrace(Device::new_ascend(u32::MAX as usize).unwrap_err()),
-        Error::Ascend(candle_cann::Error::InvalidDevice { .. })
+        Error::Ascend(cannrc::Error::InvalidDevice { .. })
     ));
     let device = Device::new_ascend(ordinal)?;
     let zeros = Tensor::zeros((2, 3), DType::F32, &device)?;

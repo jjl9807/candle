@@ -172,7 +172,7 @@ pub enum Error {
 
     #[cfg(feature = "ascend")]
     #[error("Ascend error: {0}")]
-    Ascend(#[from] candle_cann::Error),
+    Ascend(#[from] cannrc::Error),
 
     #[error("cannot find tensor {path}")]
     CannotFindTensor { path: String },

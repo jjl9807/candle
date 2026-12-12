@@ -1,4 +1,4 @@
-use candle_cann::{Error, Runtime, SharedBuffer, SharedDevice, TensorLayout};
+use cannrc::{Error, Runtime, SharedBuffer, SharedDevice, TensorLayout};
 use std::sync::OnceLock;
 
 // A model cache can keep its tensors alive until process exit. This test runs in its own executable so that CANN teardown is part of the test result.
