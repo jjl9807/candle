@@ -1,0 +1,9 @@
+[package]
+name = "candle-cann"
+version = "0.11.1"
+edition = "2021"
+description = "Rust bindings for CANN devices and operators in Candle"
+repository = "https://github.com/huggingface/candle"
+keywords = ["ascend", "tensor", "machine-learning"]
+categories = ["science"]
+license = "MIT OR Apache-2.0"
