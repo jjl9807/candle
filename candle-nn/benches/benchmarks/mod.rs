@@ -12,41 +12,18 @@ pub(crate) trait BenchDevice {
 
 impl BenchDevice for Device {
     fn sync(&self) -> Result<()> {
-        match self {
-            Device::Cpu => Ok(()),
-            Device::Cuda(device) => {
-                #[cfg(feature = "cuda")]
-                {
-                    use candle::backend::BackendDevice;
-                    return Ok(device.synchronize()?);
-                }
-                #[cfg(not(feature = "cuda"))]
-                panic!("Cuda device without cuda feature enabled: {device:?}")
-            }
-            Device::Metal(device) => {
-                #[cfg(feature = "metal")]
-                return device.wait_until_completed();
-                #[cfg(not(feature = "metal"))]
-                panic!("Metal device without metal feature enabled: {device:?}")
-            }
-        }
+        self.synchronize()
     }
 
     fn bench_name<S: Into<String>>(&self, name: S) -> String {
-        match self {
-            Device::Cpu => {
-                let cpu_type = if cfg!(feature = "accelerate") {
-                    "accelerate"
-                } else if cfg!(feature = "mkl") {
-                    "mkl"
-                } else {
-                    "cpu"
-                };
-                format!("{}_{}", cpu_type, name.into())
-            }
-            Device::Cuda(_) => format!("cuda_{}", name.into()),
-            Device::Metal(_) => format!("metal_{}", name.into()),
-        }
+        let backend = if self.is_cpu() && cfg!(feature = "accelerate") {
+            "accelerate"
+        } else if self.is_cpu() && cfg!(feature = "mkl") {
+            "mkl"
+        } else {
+            self.backend_name()
+        };
+        format!("{backend}_{}", name.into())
     }
 }
 

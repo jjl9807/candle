@@ -12,6 +12,7 @@ readme = "README.md"
 [dependencies]
 accelerate-src = { workspace = true, optional = true }
 byteorder = { workspace = true }
+candle-cann = { workspace = true, optional = true }
 candle-kernels = { workspace = true, optional = true }
 candle-metal-kernels = { workspace = true, optional = true }
 objc2-metal = { workspace = true, optional = true }
@@ -46,6 +47,7 @@ criterion = { workspace = true }
 
 [features]
 default = []
+ascend = ["dep:candle-cann"]
 cuda = ["cudarc", "dep:candle-kernels"]
 cutile = ["cuda", "dep:cutile"]
 cudnn = ["cuda", "cudarc/cudnn"]

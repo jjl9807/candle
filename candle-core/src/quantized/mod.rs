@@ -84,6 +84,8 @@ impl Device {
                 let storage = cuda::QCudaStorage::zeros(cuda, elem_count, dtype)?;
                 Ok(QStorage::Cuda(storage))
             }
+            #[cfg(feature = "ascend")]
+            Device::Ascend(_) => Err(crate::Error::UnsupportedAscendOp("quantize").bt()),
         }
     }
 }
@@ -133,6 +135,8 @@ impl QStorage {
                 GgmlDType::Q8K => cuda::load_quantized(d, as_t_slice::<BlockQ8K>(data)),
                 GgmlDType::BF16 => cuda::load_quantized(d, as_t_slice::<bf16>(data)),
             },
+            #[cfg(feature = "ascend")]
+            Device::Ascend(_) => Err(crate::Error::UnsupportedAscendOp("load-quantized").bt()),
         }
     }
 
@@ -691,6 +695,10 @@ impl QTensor {
     }
 
     pub fn dequantize(&self, device: &Device) -> Result<Tensor> {
+        #[cfg(feature = "ascend")]
+        if device.is_ascend() {
+            return Err(crate::Error::UnsupportedAscendOp("dequantize").bt());
+        }
         let storage = self.storage.dequantize(self.shape.elem_count())?;
         let none = crate::op::BackpropOp::none();
         crate::tensor::from_storage(storage, self.shape.clone(), none, false).to_device(device)
@@ -714,6 +722,10 @@ impl QTensor {
     }
 
     pub fn embedding(&self, ids: &Tensor) -> Result<Tensor> {
+        #[cfg(feature = "ascend")]
+        if ids.device().is_ascend() {
+            return Err(crate::Error::UnsupportedAscendOp("quantized-embedding").bt());
+        }
         let (rows, hidden) = self.shape.dims2()?;
         if !hidden.is_multiple_of(self.dtype().block_size()) {
             crate::bail!(
@@ -764,6 +776,10 @@ impl QTensor {
     /// The caller applies routing weights and reduces across selected experts.
     /// Metal requires contiguous F32 inputs, U32 ids, and k divisible by 32; invalid ids produce zero rows.
     pub fn indexed_moe_forward(&self, x: &Tensor, ids: &Tensor) -> Result<Tensor> {
+        #[cfg(feature = "ascend")]
+        if x.device().is_ascend() || ids.device().is_ascend() {
+            return Err(crate::Error::UnsupportedAscendOp("indexed-moe-forward").bt());
+        }
         match &self.storage {
             QStorage::Cuda(s) => match (&*x.storage(), &*ids.storage()) {
                 (Storage::Cuda(x_storage), Storage::Cuda(ids_storage)) => {
@@ -904,6 +920,12 @@ impl QMatMul {
     pub fn indexed_moe_forward(&self, x: &Tensor, ids: &Tensor) -> Result<Tensor> {
         match self {
             Self::QTensor(t) => t.indexed_moe_forward(x, ids),
+            #[cfg(feature = "ascend")]
+            Self::Tensor(w) | Self::TensorF16(w)
+                if x.device().is_ascend() || ids.device().is_ascend() || w.device().is_ascend() =>
+            {
+                Err(crate::Error::UnsupportedAscendOp("indexed-moe-forward").bt())
+            }
             _ => {
                 panic!("Not implemented!")
             }
@@ -914,6 +936,10 @@ impl QMatMul {
         match self {
             Self::QTensor(t) => t.embedding(ids),
             Self::Tensor(w) | Self::TensorF16(w) => {
+                #[cfg(feature = "ascend")]
+                if ids.device().is_ascend() || w.device().is_ascend() {
+                    return Err(crate::Error::UnsupportedAscendOp("quantized-embedding").bt());
+                }
                 let mut final_dims = ids.dims().to_vec();
                 final_dims.push(w.dim(D::Minus1)?);
                 let ids = ids.to_device(w.device())?.flatten_all()?;

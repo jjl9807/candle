@@ -7,16 +7,26 @@ use crate::{CpuStorage, DType, Result, Shape, Storage, WithDType};
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
 pub enum DeviceLocation {
     Cpu,
-    Cuda { gpu_id: usize },
-    Metal { gpu_id: usize },
+    Cuda {
+        gpu_id: usize,
+    },
+    Metal {
+        gpu_id: usize,
+    },
+    #[cfg(feature = "ascend")]
+    Ascend {
+        npu_id: usize,
+    },
 }
 
-/// Cpu, Cuda, or Metal
+/// A device that can own tensor storage and execute operations.
 #[derive(Debug, Clone)]
 pub enum Device {
     Cpu,
     Cuda(crate::CudaDevice),
     Metal(crate::MetalDevice),
+    #[cfg(feature = "ascend")]
+    Ascend(crate::AscendDevice),
 }
 
 pub trait NdArray {
@@ -217,6 +227,17 @@ impl<S: WithDType> NdArray for Vec<Vec<Vec<Vec<S>>>> {
 }
 
 impl Device {
+    /// The name of the backend that owns this device.
+    pub fn backend_name(&self) -> &'static str {
+        match self {
+            Self::Cpu => "cpu",
+            Self::Cuda(_) => "cuda",
+            Self::Metal(_) => "metal",
+            #[cfg(feature = "ascend")]
+            Self::Ascend(_) => "ascend",
+        }
+    }
+
     pub fn new_cuda(ordinal: usize) -> Result<Self> {
         Ok(Self::Cuda(crate::CudaDevice::new(ordinal)?))
     }
@@ -226,6 +247,8 @@ impl Device {
             Self::Cuda(d) => Ok(d),
             Self::Cpu => crate::bail!("expected a cuda device, got cpu"),
             Self::Metal(_) => crate::bail!("expected a cuda device, got Metal"),
+            #[cfg(feature = "ascend")]
+            Self::Ascend(_) => crate::bail!("expected a cuda device, got Ascend"),
         }
     }
 
@@ -234,6 +257,8 @@ impl Device {
             Self::Cuda(_) => crate::bail!("expected a metal device, got cuda"),
             Self::Cpu => crate::bail!("expected a metal device, got cpu"),
             Self::Metal(d) => Ok(d),
+            #[cfg(feature = "ascend")]
+            Self::Ascend(_) => crate::bail!("expected a metal device, got Ascend"),
         }
     }
 
@@ -243,6 +268,19 @@ impl Device {
 
     pub fn new_metal(ordinal: usize) -> Result<Self> {
         Ok(Self::Metal(crate::MetalDevice::new(ordinal)?))
+    }
+
+    /// Opens the Ascend NPU at the given ordinal. Requires the `ascend` feature.
+    pub fn new_ascend(ordinal: usize) -> Result<Self> {
+        #[cfg(feature = "ascend")]
+        {
+            Ok(Self::Ascend(crate::AscendDevice::new(ordinal)?))
+        }
+        #[cfg(not(feature = "ascend"))]
+        {
+            let _ = ordinal;
+            Err(crate::Error::NotCompiledWithAscendSupport)
+        }
     }
 
     /// Run `f` with device specific context.
@@ -266,6 +304,8 @@ impl Device {
             Self::Cpu => CpuDevice.set_seed(seed),
             Self::Cuda(c) => c.set_seed(seed),
             Self::Metal(m) => m.set_seed(seed),
+            #[cfg(feature = "ascend")]
+            Self::Ascend(d) => d.set_seed(seed),
         }
     }
 
@@ -274,6 +314,8 @@ impl Device {
             Self::Cpu => CpuDevice.get_current_seed(),
             Self::Cuda(c) => c.get_current_seed(),
             Self::Metal(m) => m.get_current_seed(),
+            #[cfg(feature = "ascend")]
+            Self::Ascend(d) => d.get_current_seed(),
         }
     }
 
@@ -282,6 +324,8 @@ impl Device {
             (Self::Cpu, Self::Cpu) => true,
             (Self::Cuda(lhs), Self::Cuda(rhs)) => lhs.same_device(rhs),
             (Self::Metal(lhs), Self::Metal(rhs)) => lhs.same_device(rhs),
+            #[cfg(feature = "ascend")]
+            (Self::Ascend(lhs), Self::Ascend(rhs)) => lhs.same_device(rhs),
             _ => false,
         }
     }
@@ -291,6 +335,8 @@ impl Device {
             Self::Cpu => DeviceLocation::Cpu,
             Self::Cuda(device) => device.location(),
             Device::Metal(device) => device.location(),
+            #[cfg(feature = "ascend")]
+            Device::Ascend(device) => device.location(),
         }
     }
 
@@ -306,10 +352,23 @@ impl Device {
         matches!(self, Self::Metal(_))
     }
 
+    pub fn is_ascend(&self) -> bool {
+        #[cfg(feature = "ascend")]
+        {
+            matches!(self, Self::Ascend(_))
+        }
+        #[cfg(not(feature = "ascend"))]
+        {
+            false
+        }
+    }
+
     pub fn supports_bf16(&self) -> bool {
         match self {
             Self::Cuda(_) | Self::Metal(_) => true,
             Self::Cpu => false,
+            #[cfg(feature = "ascend")]
+            Self::Ascend(_) => false,
         }
     }
 
@@ -364,6 +423,11 @@ impl Device {
                 let storage = device.rand_uniform(shape, dtype, lo, up)?;
                 Ok(Storage::Metal(storage))
             }
+            #[cfg(feature = "ascend")]
+            Device::Ascend(device) => {
+                let storage = device.rand_uniform(shape, dtype, lo, up)?;
+                Ok(Storage::Ascend(storage))
+            }
         }
     }
 
@@ -402,6 +466,11 @@ impl Device {
                 let storage = device.rand_normal(shape, dtype, mean, std)?;
                 Ok(Storage::Metal(storage))
             }
+            #[cfg(feature = "ascend")]
+            Device::Ascend(device) => {
+                let storage = device.rand_normal(shape, dtype, mean, std)?;
+                Ok(Storage::Ascend(storage))
+            }
         }
     }
 
@@ -428,6 +497,11 @@ impl Device {
                 let storage = device.zeros_impl(shape, dtype)?;
                 Ok(Storage::Metal(storage))
             }
+            #[cfg(feature = "ascend")]
+            Device::Ascend(device) => {
+                let storage = device.zeros_impl(shape, dtype)?;
+                Ok(Storage::Ascend(storage))
+            }
         }
     }
 
@@ -445,6 +519,11 @@ impl Device {
                 let storage = device.alloc_uninit(shape, dtype)?;
                 Ok(Storage::Metal(storage))
             }
+            #[cfg(feature = "ascend")]
+            Device::Ascend(device) => {
+                let storage = device.alloc_uninit(shape, dtype)?;
+                Ok(Storage::Ascend(storage))
+            }
         }
     }
 
@@ -458,6 +537,11 @@ impl Device {
             Device::Metal(device) => {
                 let storage = device.storage_from_slice(data)?;
                 Ok(Storage::Metal(storage))
+            }
+            #[cfg(feature = "ascend")]
+            Device::Ascend(device) => {
+                let storage = device.storage_from_slice(data)?;
+                Ok(Storage::Ascend(storage))
             }
         }
     }
@@ -475,6 +559,12 @@ impl Device {
                 let storage = device.storage_from_cpu_storage_owned(storage)?;
                 Ok(Storage::Metal(storage))
             }
+            #[cfg(feature = "ascend")]
+            Device::Ascend(device) => {
+                let storage = array.to_cpu_storage();
+                let storage = device.storage_from_cpu_storage_owned(storage)?;
+                Ok(Storage::Ascend(storage))
+            }
         }
     }
 
@@ -491,6 +581,12 @@ impl Device {
                 let storage = device.storage_from_cpu_storage_owned(storage)?;
                 Ok(Storage::Metal(storage))
             }
+            #[cfg(feature = "ascend")]
+            Device::Ascend(device) => {
+                let storage = S::to_cpu_storage_owned(data);
+                let storage = device.storage_from_cpu_storage_owned(storage)?;
+                Ok(Storage::Ascend(storage))
+            }
         }
     }
 
@@ -499,6 +595,8 @@ impl Device {
             Self::Cpu => Ok(()),
             Self::Cuda(d) => d.synchronize(),
             Self::Metal(d) => d.synchronize(),
+            #[cfg(feature = "ascend")]
+            Self::Ascend(d) => d.synchronize(),
         }
     }
 }

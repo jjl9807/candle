@@ -2,15 +2,34 @@ use std::fmt;
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
-    Cann { operation: &'static str, code: i32 },
+    Cann {
+        operation: &'static str,
+        code: i32,
+    },
     NullHandle(&'static str),
     AlreadyInitialized,
-    InvalidDevice { ordinal: u32, count: u32 },
+    DeviceInUse {
+        active: u32,
+        requested: u32,
+    },
+    WorkerUnavailable,
+    InvalidDevice {
+        ordinal: u32,
+        count: u32,
+    },
     DeviceMismatch,
-    LengthMismatch { lhs: usize, rhs: usize },
+    LengthMismatch {
+        lhs: usize,
+        rhs: usize,
+    },
     SizeOverflow,
+    InvalidRange {
+        start: usize,
+        end: usize,
+        len: usize,
+    },
     Poisoned,
 }
 
@@ -22,6 +41,11 @@ impl fmt::Display for Error {
             }
             Self::NullHandle(op) => write!(f, "{op} returned a null handle"),
             Self::AlreadyInitialized => write!(f, "CANN can only be initialized once per process"),
+            Self::DeviceInUse { active, requested } => write!(
+                f,
+                "cannot open Ascend device {requested} while device {active} is in use"
+            ),
+            Self::WorkerUnavailable => write!(f, "CANN worker could not start or has stopped"),
             Self::InvalidDevice { ordinal, count } => {
                 write!(f, "invalid device {ordinal} ({count} visible devices)")
             }
@@ -30,6 +54,10 @@ impl fmt::Display for Error {
                 write!(f, "cannot add vectors of lengths {lhs} and {rhs}")
             }
             Self::SizeOverflow => write!(f, "buffer size exceeds the supported range"),
+            Self::InvalidRange { start, end, len } => write!(
+                f,
+                "invalid range {start}..{end} for a buffer of length {len}"
+            ),
             Self::Poisoned => write!(
                 f,
                 "CANN session is unusable after a synchronization or cleanup failure"

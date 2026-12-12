@@ -164,6 +164,16 @@ pub enum Error {
     #[error("the candle crate has not been built with metal support")]
     NotCompiledWithMetalSupport,
 
+    #[error("the candle crate has not been built with ascend support")]
+    NotCompiledWithAscendSupport,
+
+    #[error("operation {0} is not supported on Ascend")]
+    UnsupportedAscendOp(&'static str),
+
+    #[cfg(feature = "ascend")]
+    #[error("Ascend error: {0}")]
+    Ascend(#[from] candle_cann::Error),
+
     #[error("cannot find tensor {path}")]
     CannotFindTensor { path: String },
 

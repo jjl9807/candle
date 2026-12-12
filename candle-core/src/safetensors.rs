@@ -278,6 +278,12 @@ impl Tensor {
                     Device::Metal(_) => {
                         return Err(Error::Msg("Metal support not compiled".to_string()));
                     }
+                    #[cfg(feature = "ascend")]
+                    Device::Ascend(_) => {
+                        return Err(
+                            Error::UnsupportedDTypeForOp(dtype, "ascend-from-raw-buffer").bt(),
+                        );
+                    }
                 };
 
                 let op = BackpropOp::none();
@@ -378,6 +384,10 @@ fn convert_dummy(view: &st::TensorView<'_>, device: &Device) -> Result<Tensor> {
         Device::Metal(_) => {
             return Err(Error::Msg("Metal support not compiled".to_string()));
         }
+        #[cfg(feature = "ascend")]
+        Device::Ascend(_) => {
+            return Err(Error::UnsupportedDTypeForOp(dtype, "ascend-safetensors").bt())
+        }
     };
 
     // Create tensor with correct dtype
@@ -386,6 +396,11 @@ fn convert_dummy(view: &st::TensorView<'_>, device: &Device) -> Result<Tensor> {
 }
 
 fn convert_back(tensor: &Tensor) -> Result<Vec<u8>> {
+    #[cfg(feature = "ascend")]
+    if tensor.device().is_ascend() && !tensor.is_contiguous() {
+        // Flatten the view on the host when preparing the output bytes.
+        return convert_back(&tensor.to_device(&Device::Cpu)?);
+    }
     // TODO: This makes an unnecessary copy when the tensor is on the cpu.
     let tensor = tensor.flatten_all()?;
     match tensor.dtype() {

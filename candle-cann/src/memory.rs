@@ -1,6 +1,6 @@
 use crate::error::{check, non_null};
 use crate::{ffi, Device, Error, Result};
-use std::{mem, ptr};
+use std::{mem, ops::Range, ptr};
 
 /// Owns a device allocation. Empty buffers and zero-byte workspaces carry a null pointer.
 pub(crate) struct Allocation<'a> {
@@ -39,10 +39,26 @@ pub struct Buffer<'a> {
 
 fn byte_count(len: usize) -> Result<usize> {
     len.checked_mul(mem::size_of::<f32>())
+        .filter(|&size| size <= isize::MAX as usize)
         .ok_or(Error::SizeOverflow)
 }
 
+fn byte_range(len: usize, range: Range<usize>) -> Result<(usize, usize)> {
+    let Range { start, end } = range;
+    if start > end || end > len {
+        return Err(Error::InvalidRange { start, end, len });
+    }
+    Ok((byte_count(start)?, byte_count(end - start)?))
+}
+
 impl Device<'_> {
+    /// Allocate and zero a vector on the device.
+    pub fn zeros(&self, len: usize) -> Result<Buffer<'_>> {
+        let mut buffer = Buffer::allocate(self, len)?;
+        buffer.zero_range(0..len)?;
+        Ok(buffer)
+    }
+
     /// Copy a slice to device memory before returning.
     pub fn upload(&self, values: &[f32]) -> Result<Buffer<'_>> {
         let buffer = Buffer::allocate(self, values.len())?;
@@ -67,6 +83,39 @@ impl<'a> Buffer<'a> {
     pub(crate) fn allocate(device: &'a Device<'a>, len: usize) -> Result<Self> {
         let allocation = Allocation::new(device, byte_count(len)?)?;
         Ok(Self { allocation, len })
+    }
+
+    /// Clear a contiguous range of f32 elements on the device.
+    pub fn zero_range(&mut self, range: Range<usize>) -> Result<()> {
+        let (offset, size) = byte_range(self.len, range)?;
+        self.allocation.device.bind()?;
+        if size != 0 {
+            // The range is inside this allocation. The synchronous fill writes positive f32 zeros.
+            let dst = self.allocation.ptr.wrapping_byte_add(offset);
+            check("aclrtMemset", unsafe {
+                ffi::aclrtMemset(dst, size, 0, size)
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Make an independent copy on the same device.
+    pub fn try_clone(&self) -> Result<Self> {
+        let copy = Self::allocate(self.allocation.device, self.len)?;
+        if self.len != 0 {
+            let size = byte_count(self.len)?;
+            // Both buffers are live, disjoint and bound to the same context.
+            check("aclrtMemcpy(D2D)", unsafe {
+                ffi::aclrtMemcpy(
+                    copy.allocation.ptr,
+                    size,
+                    self.allocation.ptr,
+                    size,
+                    ffi::ACL_MEMCPY_DEVICE_TO_DEVICE,
+                )
+            })?;
+        }
+        Ok(copy)
     }
 
     /// Read the entire vector into host memory.
@@ -98,6 +147,22 @@ mod tests {
     fn checked_vector_size() {
         assert_eq!(byte_count(0), Ok(0));
         assert_eq!(byte_count(257), Ok(1028));
+        assert_eq!(
+            byte_count(isize::MAX as usize / 4 + 1),
+            Err(Error::SizeOverflow)
+        );
         assert_eq!(byte_count(usize::MAX / 4 + 1), Err(Error::SizeOverflow));
+    }
+
+    #[test]
+    fn fill_range_is_in_elements() {
+        assert_eq!(byte_range(9, 3..6), Ok((12, 12)));
+        assert_eq!(byte_range(9, 9..9), Ok((36, 0)));
+        for (start, end) in [(5, 4), (0, 10), (usize::MAX, usize::MAX)] {
+            assert_eq!(
+                byte_range(9, start..end),
+                Err(Error::InvalidRange { start, end, len: 9 })
+            );
+        }
     }
 }

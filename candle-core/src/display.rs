@@ -6,20 +6,20 @@ use crate::{DType, Result, Tensor, WithDType};
 use half::{bf16, f16};
 
 impl Tensor {
+    fn device_suffix(&self) -> String {
+        match self.device().location() {
+            crate::DeviceLocation::Cpu => String::new(),
+            crate::DeviceLocation::Cuda { gpu_id } => format!(", cuda:{gpu_id}"),
+            crate::DeviceLocation::Metal { gpu_id } => format!(", metal:{gpu_id}"),
+            #[cfg(feature = "ascend")]
+            crate::DeviceLocation::Ascend { npu_id } => format!(", ascend:{npu_id}"),
+        }
+    }
+
     fn fmt_dt<T: WithDType + std::fmt::Display>(
         &self,
         f: &mut std::fmt::Formatter,
     ) -> std::fmt::Result {
-        let device_str = match self.device().location() {
-            crate::DeviceLocation::Cpu => "".to_owned(),
-            crate::DeviceLocation::Cuda { gpu_id } => {
-                format!(", cuda:{gpu_id}")
-            }
-            crate::DeviceLocation::Metal { gpu_id } => {
-                format!(", metal:{gpu_id}")
-            }
-        };
-
         write!(f, "Tensor[")?;
         match self.dims() {
             [] => {
@@ -47,7 +47,7 @@ impl Tensor {
                 }
             }
         }
-        write!(f, "; {}{}]", self.dtype().as_str(), device_str)
+        write!(f, "; {}{}]", self.dtype().as_str(), self.device_suffix())
     }
 }
 
@@ -452,6 +452,20 @@ fn get_summarized_data(t: &Tensor, edge_items: usize) -> Result<Tensor> {
 
 impl std::fmt::Display for Tensor {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        #[cfg(feature = "ascend")]
+        if self.device().is_ascend() {
+            // Read the storage once so formatting a view does not require device-side concatenation or a copy per row.
+            return match self.to_device(&crate::Device::Cpu) {
+                Ok(tensor) => tensor.fmt_with_device(f, &self.device_suffix()),
+                Err(err) => write!(f, "{err:?}"),
+            };
+        }
+        self.fmt_with_device(f, &self.device_suffix())
+    }
+}
+
+impl Tensor {
+    fn fmt_with_device(&self, f: &mut std::fmt::Formatter, device_str: &str) -> std::fmt::Result {
         let po = PRINT_OPTS.lock().unwrap();
         let summarize = self.elem_count() > po.threshold;
         let to_display = if summarize {
@@ -534,16 +548,6 @@ impl std::fmt::Display for Tensor {
                     "Dummy type {} (not supported for display)",
                     self.dtype().as_str()
                 )?;
-            }
-        };
-
-        let device_str = match self.device().location() {
-            crate::DeviceLocation::Cpu => "".to_owned(),
-            crate::DeviceLocation::Cuda { gpu_id } => {
-                format!(", cuda:{gpu_id}")
-            }
-            crate::DeviceLocation::Metal { gpu_id } => {
-                format!(", metal:{gpu_id}")
             }
         };
 

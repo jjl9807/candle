@@ -80,11 +80,12 @@ enum PyDevice {
 }
 
 impl PyDevice {
-    fn from_device(device: &Device) -> Self {
+    fn from_name(device: &str) -> PyResult<Self> {
         match device {
-            Device::Cpu => Self::Cpu,
-            Device::Cuda(_) => Self::Cuda,
-            Device::Metal(_) => Self::Metal,
+            "cpu" => Ok(Self::Cpu),
+            "cuda" => Ok(Self::Cuda),
+            "metal" => Ok(Self::Metal),
+            _ => Err(PyTypeError::new_err(format!("invalid device '{device}'"))),
         }
     }
 
@@ -118,13 +119,7 @@ impl FromPyObject<'_, '_> for PyDevice {
 
     fn extract(obj: Borrowed<'_, '_, PyAny>) -> PyResult<Self> {
         let device: String = obj.extract()?;
-        let device = match device.as_str() {
-            "cpu" => PyDevice::Cpu,
-            "cuda" => PyDevice::Cuda,
-            "metal" => PyDevice::Metal,
-            _ => Err(PyTypeError::new_err(format!("invalid device '{device}'")))?,
-        };
-        Ok(device)
+        Self::from_name(&device)
     }
 }
 
@@ -389,7 +384,7 @@ impl PyTensor {
     /// Gets the tensor's device.
     /// &RETURNS&: Device
     fn device<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyString>> {
-        PyDevice::from_device(self.0.device()).into_pyobject(py)
+        PyDevice::from_name(self.0.device().backend_name())?.into_pyobject(py)
     }
 
     #[getter]
@@ -1064,7 +1059,7 @@ impl PyTensor {
                 ));
             }
             dtype = Some(other.dtype());
-            device = Some(PyDevice::from_device(other.0.device()));
+            device = Some(PyDevice::from_name(other.0.device().backend_name())?);
         }
 
         let result = match (device, dtype) {

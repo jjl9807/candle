@@ -49,6 +49,8 @@
 
 #[cfg(feature = "accelerate")]
 mod accelerate;
+#[cfg(feature = "ascend")]
+pub mod ascend_backend;
 pub mod backend;
 pub mod backprop;
 pub mod conv;
@@ -94,6 +96,8 @@ pub use cuda_backend::cudnn;
 #[cfg(feature = "cutile")]
 pub use cuda_backend::cutile;
 
+#[cfg(feature = "ascend")]
+pub use ascend_backend::{AscendDevice, AscendStorage};
 pub use cpu_backend::{CpuStorage, CpuStorageRef};
 pub use custom_op::{CustomOp1, CustomOp2, CustomOp3, InplaceOp1, InplaceOp2, InplaceOp3};
 pub use device::{Device, DeviceLocation, NdArray};

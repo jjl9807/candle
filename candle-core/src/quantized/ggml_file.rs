@@ -125,11 +125,13 @@ fn from_raw_data<T: super::GgmlType + Send + Sync + 'static>(
 ) -> Result<super::QTensor> {
     let raw_data_ptr = raw_data.as_ptr();
     let n_blocks = size_in_bytes / std::mem::size_of::<T>();
-    let data = unsafe { std::slice::from_raw_parts(raw_data_ptr as *const T, n_blocks) };
+    let data = || unsafe { std::slice::from_raw_parts(raw_data_ptr as *const T, n_blocks) };
     let data: QStorage = match device {
-        Device::Cpu => QStorage::Cpu(Box::new(data.to_vec())),
-        Device::Metal(metal) => super::metal::load_quantized(metal, data)?,
-        Device::Cuda(cuda) => super::cuda::load_quantized(cuda, data)?,
+        Device::Cpu => QStorage::Cpu(Box::new(data().to_vec())),
+        Device::Metal(metal) => super::metal::load_quantized(metal, data())?,
+        Device::Cuda(cuda) => super::cuda::load_quantized(cuda, data())?,
+        #[cfg(feature = "ascend")]
+        Device::Ascend(_) => return Err(crate::Error::UnsupportedAscendOp("load-quantized").bt()),
     };
     super::QTensor::new(data, dims)
 }

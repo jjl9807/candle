@@ -8,6 +8,7 @@ pub const ACL_FORMAT_ND: i32 = 2;
 pub const ACL_MEM_MALLOC_NORMAL_ONLY: i32 = 2;
 pub const ACL_MEMCPY_HOST_TO_DEVICE: i32 = 1;
 pub const ACL_MEMCPY_DEVICE_TO_HOST: i32 = 2;
+pub const ACL_MEMCPY_DEVICE_TO_DEVICE: i32 = 3;
 
 #[cfg_attr(not(test), link(name = "ascendcl"))]
 unsafe extern "C" {
@@ -24,6 +25,7 @@ unsafe extern "C" {
     pub fn aclrtDestroyStream(stream: Handle) -> i32;
     pub fn aclrtMalloc(ptr: *mut Handle, size: usize, policy: i32) -> i32;
     pub fn aclrtFree(ptr: Handle) -> i32;
+    pub fn aclrtMemset(dst: Handle, capacity: usize, value: i32, size: usize) -> i32;
     pub fn aclrtMemcpy(
         dst: Handle,
         capacity: usize,
