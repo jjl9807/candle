@@ -1,4 +1,7 @@
-//! Compare a two-layer MLP on CPU and Ascend without downloading a dataset.
+//! Compare a two-layer MLP on CPU and Ascend with synthetic inputs or local MNIST data.
+
+#[path = "ascend_mlp/mnist.rs"]
+mod mnist;
 
 #[cfg(feature = "accelerate")]
 extern crate accelerate_src;
@@ -8,7 +11,30 @@ extern crate intel_mkl_src;
 use anyhow::{ensure, Result};
 use candle::{DType, Device, Tensor};
 use candle_nn::{linear, Linear, Module, VarBuilder};
+use clap::{Parser, Subcommand};
 use std::collections::HashMap;
+use std::path::PathBuf;
+
+/// Run the synthetic checks by default, or train and evaluate a two-layer MNIST model.
+#[derive(Parser)]
+struct Args {
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Train on the CPU with the uncompressed MNIST training files and save F32 safetensors.
+    Train { data: PathBuf, weights: PathBuf },
+    /// Compare CPU and Ascend on the complete MNIST test split using the same weights.
+    Eval {
+        data: PathBuf,
+        weights: PathBuf,
+        /// Write row-major, little-endian F32 scores to cpu.f32 and ascend.f32 in this directory.
+        #[arg(long)]
+        save_logits: Option<PathBuf>,
+    },
+}
 
 struct Mlp {
     ln1: Linear,
@@ -99,12 +125,24 @@ fn integer(i: usize, seed: usize) -> f32 {
 }
 
 fn check_fractional(device: &Device) -> Result<()> {
-    const ATOL: f32 = 1e-5;
-    const RTOL: f32 = 1e-4;
     let inputs =
         Inputs::mnist(|i, seed| ((((17 + seed) * i + 11 * seed) % 101) as f32 - 50.) / 503.)?;
     let reference = inputs.run(&Device::Cpu)?;
     let output = inputs.run(device)?;
+    compare_logits("Fractional", &reference, &output)
+}
+
+fn compare_logits(name: &str, reference: &[Vec<f32>], output: &[Vec<f32>]) -> Result<()> {
+    const ATOL: f32 = 1e-5;
+    const RTOL: f32 = 1e-4;
+    ensure!(
+        reference.len() == output.len()
+            && reference
+                .iter()
+                .zip(output)
+                .all(|(a, b)| a.len() == b.len()),
+        "mismatched {name} output shapes"
+    );
     let (mut max_abs, mut max_rel) = (0f32, 0f32);
     for (i, (&cpu, &npu)) in reference
         .iter()
@@ -122,16 +160,32 @@ fn check_fractional(device: &Device) -> Result<()> {
             max_rel = max_rel.max(diff / cpu.abs());
         }
     }
-    println!("Fractional MLP max_abs={max_abs:e} max_rel={max_rel:e} atol={ATOL:e} rtol={RTOL:e}");
+    println!("{name} MLP max_abs={max_abs:e} max_rel={max_rel:e} atol={ATOL:e} rtol={RTOL:e}");
     Ok(())
 }
 
 fn main() -> Result<()> {
-    let ordinal = match std::env::var("CANDLE_CANN_DEVICE") {
-        Ok(value) => value.parse::<usize>()?,
-        Err(std::env::VarError::NotPresent) => 0,
-        Err(err) => return Err(err.into()),
-    };
+    match Args::parse().command {
+        Some(Command::Train { data, weights }) => mnist::train(&data, &weights),
+        Some(Command::Eval {
+            data,
+            weights,
+            save_logits,
+        }) => mnist::eval(&data, &weights, save_logits.as_deref()),
+        None => synthetic(),
+    }
+}
+
+fn ordinal() -> Result<usize> {
+    match std::env::var("CANDLE_CANN_DEVICE") {
+        Ok(value) => Ok(value.parse()?),
+        Err(std::env::VarError::NotPresent) => Ok(0),
+        Err(err) => Err(err.into()),
+    }
+}
+
+fn synthetic() -> Result<()> {
+    let ordinal = ordinal()?;
     let device = Device::new_ascend(ordinal)?;
     for (name, inputs) in [
         ("Small", Inputs::small()?),
@@ -149,7 +203,17 @@ fn main() -> Result<()> {
 #[test]
 #[ignore = "requires CANN and an accessible Ascend device"]
 fn ascend_forward() -> Result<()> {
-    main()
+    synthetic()
+}
+
+#[test]
+fn logits_require_matching_shapes_and_values() -> Result<()> {
+    let reference = [vec![0., 10.]];
+    compare_logits("test", &reference, &[vec![1e-6, 10.0005]])?;
+    assert!(compare_logits("test", &reference, &[]).is_err());
+    assert!(compare_logits("test", &reference, &[vec![0.]]).is_err());
+    assert!(compare_logits("test", &reference, &[vec![1e-4, 10.]]).is_err());
+    Ok(())
 }
 
 #[test]

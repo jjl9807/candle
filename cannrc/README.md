@@ -40,7 +40,7 @@ Uploads, reads, `Tensor::zeros`, contiguous `zero_set` and device-to-device `cop
 
 ### Two-layer MLP
 
-The [MLP example](../candle-nn/examples/ascend_mlp.rs) runs the same `Linear → ReLU → Linear` forward pass on CPU and Ascend. It builds deterministic inputs and weights with no dataset or model download. Enable the `ascend` feature of `candle-nn` from the repository root.
+The [MLP example](../candle-nn/examples/ascend_mlp.rs) runs the same `Linear → ReLU → Linear` forward pass on CPU and Ascend. With no arguments it builds deterministic inputs and weights without downloading a dataset or model. Enable the `ascend` feature of `candle-nn` from the repository root.
 
 ```sh
 source /usr/local/Ascend/cann/set_env.sh
@@ -53,6 +53,20 @@ The small example produces `[[6, 5], [2, -1]]`. The larger example uses two rows
 `Tensor::matmul` uses `aclnnMm` with `cubeMathType = 0` for two `F32` matrices shaped `[M, K]` and `[K, N]`. It accepts the transposed weight view produced by `Linear`. Bias addition uses the existing broadcast path. `Tensor::relu` uses `aclnnRelu` followed by `aclnnInplaceNanToNum` on the new output buffer. This extra device operation maps NaN to zero to match Candle's CPU behavior and preserves positive infinity. Intermediate results stay on the device until the example reads the final output.
 
 The backend supports single-device `F32` inference with these operations. Batched matrix multiplication, general strided copies, nonzero fills, random generation, quantization and training are outside this scope. Unsupported operations return errors without silently moving tensors to the CPU.
+
+### Full MNIST evaluation
+
+Use the original MNIST IDX files listed in the [TensorFlow Datasets checksum manifest](https://github.com/tensorflow/datasets/blob/master/tensorflow_datasets/url_checksums/mnist.txt). Verify the compressed files and unpack them into `data/mnist`. Run these commands from the repository root.
+
+```sh
+cargo run --release -p candle-nn --example ascend_mlp -- train data/mnist data/mlp.safetensors
+source /usr/local/Ascend/cann/set_env.sh
+CANDLE_CANN_DEVICE=0 cargo run -p candle-nn --features ascend --example ascend_mlp -- eval data/mnist data/mlp.safetensors --save-logits data/scores
+```
+
+`train` runs on CPU without CANN. It reads only the two `train-*` files and fits the 784 → 100 → 10 network on all 60,000 images for 12 epochs with AdamW. Both splits use pixel values divided by 255. If training and evaluation run on different hosts, copy the weights and the two uncompressed `t10k-*` files to the Ascend host.
+
+`eval` runs all 10,000 test images in one forward pass per device with the saved weights. It reads the final scores back to the CPU for classification, reports both accuracies and checks that every prediction matches and all 100,000 scores meet the tolerance above. The optional `--save-logits` directory receives `cpu.f32` and `ascend.f32`, each a row-major `[10000, 10]` array of little-endian `f32` values in test set order.
 
 ### Standalone vector addition
 
