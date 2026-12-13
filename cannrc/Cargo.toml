@@ -1,9 +1,0 @@
-[package]
-name = "cannrc"
-version = "0.11.1"
-edition = "2021"
-description = "Rust bindings for Ascend devices and CANN operators"
-repository = "https://github.com/huggingface/candle"
-keywords = ["ascend", "tensor", "machine-learning"]
-categories = ["science"]
-license = "MIT OR Apache-2.0"

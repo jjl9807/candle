@@ -5,6 +5,7 @@
 # User Guide
 
 - [Installation](guide/installation.md)
+- [Running Candle on Ascend NPUs](guide/ascend.md)
 - [Tutorial - MNIST](guide/mnist/intro.md)
   - [Modeling](guide/mnist/modeling.md)
   - [Training](guide/mnist/training.md)

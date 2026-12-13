@@ -152,6 +152,8 @@ you have cuDNN installed, use `--features cudnn` for even more speedups.
 The opt-in `cutile` feature supports writing JIT-compiled CUDA kernels in Rust;
 see the [cuTile guide](./candle-book/src/guide/cutile.md) for setup and interop details.
 
+For single-device F32 inference on Ascend NPUs, see the [Ascend guide](./candle-book/src/guide/ascend.md) for setup, tensor operations and MNIST examples.
+
 There are also some wasm examples for whisper and
 [llama2.c](https://github.com/karpathy/llama2.c). You can either build them with
 `trunk` or try them online:
